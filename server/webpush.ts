@@ -13,6 +13,7 @@
 import { createCipheriv, createECDH, createPrivateKey, hkdfSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { clip } from './channels.ts';
 import { DATA_DIR } from './store.ts';
 
 /** One browser's subscription (PushSubscription.toJSON()), the person it belongs to (single-user: null). */
@@ -192,9 +193,9 @@ export function encrypt(plain: Buffer, sub: Pick<WebSub, 'p256dh' | 'auth'>, opt
 
 // ---------- send ----------
 
-/** The text of a notification, cut to what fits one record. */
+/** The text of a notification, cut to what fits one record (never through an emoji, `clip`). */
 export function noteBody(n: WebNote): Buffer {
-  const cut = (s: string | undefined, max: number) => (s && s.length > max ? `${s.slice(0, max - 1)}…` : s);
+  const cut = (s: string | undefined, max: number) => (s && s.length > max ? `${clip(s, max - 1)}…` : s);
   return Buffer.from(JSON.stringify({ ...n, title: cut(n.title, 120), body: cut(n.body, 400) }));
 }
 

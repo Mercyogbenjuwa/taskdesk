@@ -122,6 +122,11 @@ test('relayBody: alerts, silent pushes, badge-only pushes, and a text too long i
   const opened = open(key, long.sealed!) as { taskId: string; answer?: string };
   assert.equal(opened.taskId, 't');
   assert.equal(opened.answer, undefined);
+  // The cuts (at 160, then 60) never split an emoji: half of one shows as � on the phone.
+  const emoji = 'x'.repeat(58) + '😀' + 'x'.repeat(98) + '😀' + 'x'.repeat(1500);
+  const cut = relayBody(key, { aps: { alert: { title: emoji, body: emoji } }, taskId: 't' }, 't', 'alert')!;
+  const { aps } = open(key, cut.sealed!) as { aps: { alert: { title: string; body: string } } };
+  for (const s of [aps.alert.title, aps.alert.body]) assert.ok(s.endsWith('…') && !/\p{Cs}/u.test(s), s.slice(-3)); // \p{Cs}: half an emoji
 });
 
 test('a wrong key does not open the blob', () => {

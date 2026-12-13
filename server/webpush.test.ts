@@ -7,7 +7,7 @@ import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, v
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-webpush-'));
 delete process.env.TASKDESK_SECRET_VAPID_PRIVATE_KEY;
-const { addWebSub, encrypt, endpointAllowed, notifyBrowsers, removeWebSub, sendWebPush, vapid, vapidAuth, vapidFrom, webSubscriptions } = await import('./webpush.ts');
+const { addWebSub, encrypt, endpointAllowed, noteBody, notifyBrowsers, removeWebSub, sendWebPush, vapid, vapidAuth, vapidFrom, webSubscriptions } = await import('./webpush.ts');
 
 const b64url = (b: Buffer) => b.toString('base64url');
 
@@ -114,6 +114,12 @@ test('vapid: made once and kept; the JWT is signed for the push service\'s origi
   const pub = Buffer.from(v.publicKey, 'base64url');
   const key = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64url(pub.subarray(1, 33)), y: b64url(pub.subarray(33)) }, format: 'jwk' });
   assert.equal(verify('sha256', Buffer.from(`${m[1]}.${m[2]}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(m[3], 'base64url')), true);
+});
+
+test('noteBody: a long title or body is cut, never through an emoji', () => {
+  const note = JSON.parse(noteBody({ title: 'x'.repeat(118) + '😀' + 'x'.repeat(20), body: 'y'.repeat(398) + '😀' + 'y'.repeat(20) }).toString());
+  assert.equal(note.title, `${'x'.repeat(118)}…`);
+  assert.equal(note.body, `${'y'.repeat(398)}…`);
 });
 
 test('sendWebPush: posts the sealed note; a gone subscription is forgotten', async () => {
