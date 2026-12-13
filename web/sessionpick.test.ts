@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { ago, enginesFound, folderName, picksOf, recentKeys, rowsOf } from './sessionpick.ts';
 import type { SessionSource } from './api.ts';
 
@@ -43,6 +44,20 @@ test('day groups', async () => {
   assert.equal(dayGroup(noon - 60 * 864e5, noon), 'Older');
   const g = grouped(rowsOf(sources), now);
   assert.deepEqual(g.map((x) => [x.label, x.rows.length]), [['Today', 2], ['This month', 1]]);
+});
+
+// Berlin's clocks change on Sun 25 Oct 2026 (a 25-hour day) and Sun 28 Mar 2027 (23 hours). TZ is read at start, so in
+// a node of its own: the group of a session from just after midnight, and from just before it, the day after.
+const ON_CLOCK_CHANGE = `
+const { ago, dayGroup } = await import('./sessionpick.ts');
+const at = (y, m, d, h, min) => new Date(y, m - 1, d, h, min).getTime();
+const pair = (a, n) => [dayGroup(a, n), ago(a, n)];
+console.log(JSON.stringify([pair(at(2026, 10, 25, 0, 30), at(2026, 10, 26, 10, 0)), pair(at(2027, 3, 27, 23, 30), at(2027, 3, 29, 10, 0))]));`;
+
+test('day groups count calendar days like ago, also the day after the clocks change', () => {
+  const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', ON_CLOCK_CHANGE], { cwd: import.meta.dirname, env: { ...process.env, TZ: 'Europe/Berlin' }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), [['Yesterday', 'yesterday'], ['This week', '2 days ago']]);
 });
 
 test('rows and the engine list follow the UI language', async () => {

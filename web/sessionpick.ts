@@ -24,6 +24,9 @@ export function recentKeys(rows: Row[], now = Date.now(), days = 3): Set<string>
 
 export const picksOf = (rows: Row[], keys: Set<string>): SessionPick[] => rows.filter((r) => keys.has(r.key)).map((r) => ({ from: r.from, engine: r.engine, id: r.id }));
 
+/** Calendar days from `at` to `now`: 0 today, 1 yesterday (rounded, so a day the clocks change counts as one). */
+const daysBack = (at: number, now: number) => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+
 /** "5 min ago", "3 h ago", "2 days ago", else the date. In the UI language (web/i18n.ts). */
 export function ago(at: number, now = Date.now()): string {
   const m = Math.max(0, Math.round((now - at) / 60_000));
@@ -31,8 +34,7 @@ export function ago(at: number, now = Date.now()): string {
   const h = Math.round(m / 60);
   if (h < 24) return t('{n} h ago', { n: h });
   // Calendar days, like the list's day groups (dayGroup).
-  const midnight = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
-  const d = Math.round((midnight(now) - midnight(at)) / 864e5);
+  const d = daysBack(at, now);
   if (d < 14) return d <= 1 ? t('yesterday') : t('{n} days ago', { n: d });
   return new Date(at).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short' });
 }
@@ -47,15 +49,14 @@ export function enginesFound(rows: Row[]): string {
 }
 
 
-/** The heading a row sits under in the pick list: Today, Yesterday, This week, This month, Older. */
+/** The heading a row sits under in the pick list: Today, Yesterday, This week, This month, Older. Calendar days, like
+ *  `ago`, so a session of yesterday is under Yesterday also on the night the clocks changed. */
 export function dayGroup(at: number, now = Date.now()): string {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const day = start.getTime();
-  if (at >= day) return 'Today';
-  if (at >= day - 864e5) return 'Yesterday';
-  if (at >= day - 6 * 864e5) return 'This week';
-  if (at >= day - 29 * 864e5) return 'This month';
+  const d = daysBack(at, now);
+  if (d <= 0) return 'Today';
+  if (d === 1) return 'Yesterday';
+  if (d <= 6) return 'This week';
+  if (d <= 29) return 'This month';
   return 'Older';
 }
 
