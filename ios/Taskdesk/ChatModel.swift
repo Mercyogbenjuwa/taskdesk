@@ -396,14 +396,12 @@ final class ChatModel: ObservableObject {
         out.focusedAsk = dockAsks.last
         out.dockProposal = openAsks.last { $0.proposal != nil && $0.closed == nil && $0.deciding != true }
         // The open done card: the newest done card that no person message came after (other than a question only,
-        // mode "wait", an Explain, or a question the agent only answered: `asks`) and whose next step was not chosen
-        // (web/dock.ts `openDoneOf`).
+        // mode "wait", an Explain, a question the agent only answered: `asks`, or a voice message in which nothing
+        // was said: `DockRules.movesOn`) and whose next step was not chosen (web/dock.ts `openDoneOf`).
         if let i = events.lastIndex(where: { $0.kind == "done" }) {
             let d = events[i]
             if d.chosen == nil, !replied.contains(d.id) {
-                let after = events[(i + 1)...].contains { e in
-                    e.kind == "user" && (e.handover == true || (e.by != "system" && e.by != "orchestrator")) && e.explain != true && e.asks != true && e.mode != "wait"
-                }
+                let after = events[(i + 1)...].contains { DockRules.movesOn($0) }
                 if !after { out.dockDone = d }
             }
         }
@@ -418,7 +416,7 @@ final class ChatModel: ObservableObject {
         var asked: [String: PastAnswer] = [:]
         var open: [ChatEvent] = []
         for e in events {
-            if e.kind == "ask", e.answered == true, e.closed == nil, e.proposal == nil { open.append(e) }
+            if e.kind == "ask", e.answered == true, e.byOrchestrator != true, e.closed == nil, e.proposal == nil { open.append(e) }
             else if e.kind == "user", e.by != "system", e.by != "orchestrator", e.explain != true, !open.isEmpty {
                 let t = Attachments.split(e.text ?? "").body
                 // A side question the card stayed open for (stamped `asks`) answers no card: the pick after it does.
@@ -507,7 +505,7 @@ final class ChatModel: ObservableObject {
             var by: [String: String] = [:]
             var waitingIds: [String] = []
             for e in events {
-                if e.kind == "ask", e.answered == true { waitingIds.append(e.id) }
+                if e.kind == "ask", e.answered == true, e.byOrchestrator != true { waitingIds.append(e.id) }
                 else if e.kind == "user", e.by == "person", !waitingIds.isEmpty {
                     if let p = e.person, p != me, let n = store.personName(p) { for id in waitingIds { by[id] = n } }
                     waitingIds = []

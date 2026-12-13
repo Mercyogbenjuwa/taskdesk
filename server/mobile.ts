@@ -271,7 +271,7 @@ export function pairLink(ctx: Ctx, host: string | null = tailscaleIp()): PairRes
 }
 
 /** What GET /api/mobile/pair answers (pure). A server on the Taskdesk network (docs/mesh.md) pairs a phone with the
- *  phone join code instead (⇧I makes it with POST /api/mesh/join, the person's own click), so a missing Tailscale is
+ *  phone invite link instead (⇧I makes it with POST /api/mesh/join, the person's own click), so a missing Tailscale is
  *  no error there: `mesh: true`, plus the Tailscale link when Tailscale runs too (offered as the other way). Refusals
  *  (an agent, another person, the listener off) stay refusals. */
 export function pairReply(r: PairResult, mesh: boolean): { status: number; body: Record<string, unknown> } {
@@ -337,7 +337,7 @@ export function allowed(method: string, parts: string[]): boolean {
   // Places: the list (for the new task, a move and Settings › Devices and places), and as on the web adding an SSH
   // place, removing one and the default (routes/places.ts lets only an admin change them).
   if (parts[1] === 'places') return parts.length === 2 ? method === 'GET' || method === 'POST' : method === 'POST' && ((parts.length === 3 && parts[2] === 'default') || (parts.length === 4 && parts[3] === 'remove'));
-  // The Taskdesk network (routes/mesh.ts): the person's devices, a one-time join code for a new one, and removing one.
+  // The Taskdesk network (routes/mesh.ts): the person's devices, a one-time invite link for a new one, and removing one.
   // The phone is the person's own (its bearer token), never an agent: mesh.ts refuses agents for both.
   // Shares: a link to the server's own page on another port opens by sharing that port first (web/netlinks.ts `port`).
   if (parts[1] === 'mesh') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'join' || parts[2] === 'shares') && method === 'POST') || (parts.length === 4 && parts[2] === 'devices' && method === 'DELETE');
@@ -368,7 +368,11 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'voice') return (method === 'POST' && parts.length === 2) || (method === 'GET' && parts.length === 4 && parts[3] === 'text');
   // GET: the person's dictation status with their languages (Apple Speech on the phone needs one).
   if (parts[1] === 'dictate') return (method === 'POST' || (method === 'GET' && parts.length === 2)) && (parts.length === 2 || (parts.length === 3 && parts[2] === 'cleanup'));
-  if (parts[1] === 'tasks' && parts.length === 2) return method === 'POST';
+  // GET: only a project's chats (`?project=`, the list itself is answered above); POST: a new task (in a project too).
+  if (parts[1] === 'tasks' && parts.length === 2) return method === 'POST' || method === 'GET';
+  // Projects (web/projects.ts): the person's projects and which chat is in which, read only (changing them stays on the
+  // computer's app).
+  if (parts[1] === 'projects' && parts.length === 2) return method === 'GET';
   // The phone can write specific personal settings through their dedicated routes.
   if (parts[1] === 'settings' && parts.length === 3 && (parts[2] === 'working-chip' || parts[2] === 'voice' || parts[2] === 'bug-offers' || parts[2] === 'language' || parts[2] === 'time-zone')) return method === 'POST';
   // The favourite models of the model picker (the same list on every device): read and save the whole list.
@@ -687,7 +691,8 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         const listed = (t: Task) => { const s = slimTask(t); const preview = previewOf(t); return preview ? { ...s, preview } : s; };
         // Built once per change of a task (store.ts tasksVersion) for all phones: they poll every 4 s each. The
         // previews follow the task's changes too (push.ts previewOf, cached by updatedAt).
-        if (url.pathname === '/api/tasks' && method === 'GET') return void jsonCachedBy(req, res, `phone|${url.searchParams.get('archived') ?? ''}`, tasksVersion(), () => listOf(shownTasks().filter((t) => !quietAway(t, viewOf(t))), url).map(listed));
+        // A project's chats (`?project=`, Projects): the web's route below, scoped to the person's own chats there.
+        if (url.pathname === '/api/tasks' && method === 'GET' && !url.searchParams.has('project')) return void jsonCachedBy(req, res, `phone|${url.searchParams.get('archived') ?? ''}`, tasksVersion(), () => listOf(shownTasks().filter((t) => !quietAway(t, viewOf(t))), url).map(listed));
         if (url.pathname === '/api/tasks/archive' && method === 'GET') {
           const page = archivePage(shownTasks(), archiveQuery(url));
           return void jsonCached(req, res, { tasks: page.tasks.map(listed), next: page.next });
@@ -762,7 +767,7 @@ export function mobileUpgrade(liveView: LiveViewUpgrade, whois: Whois = tailscal
 /** The Tailscale address the iPhone listener is bound to now (null: off, no Tailscale, or failed). */
 let bound: string | null = null;
 /** The Tailscale listener is up: the pairing QR code (`pairLink`) needs its address, so the UI shows Pair phone (⇧I) only
- *  then (caps.ts). A server only on the Taskdesk network pairs phones with the network's phone join code instead
+ *  then (caps.ts). A server only on the Taskdesk network pairs phones with the network's phone invite link instead
  *  (Settings › Places; the setup checklist's phone item points there, `phoneItemFor`). */
 export const mobileListening = () => bound !== null;
 

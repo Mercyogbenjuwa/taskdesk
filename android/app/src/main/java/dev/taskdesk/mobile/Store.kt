@@ -126,6 +126,16 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** The uploaded screenshot of the open sheet (uploaded once, for the preview and Send). */
     private var shotPath: String? = null
     private var botsAt = 0L
+    /** The person's projects (GET /api/projects, Projects.kt); null: none known (an older server answers 404). */
+    val projects = MutableStateFlow<ProjectsInfo?>(null)
+    /** Folded project headings of the task list, on this device (the web's `folded-projects`). */
+    val foldedProjects = MutableStateFlow(prefs.getStringSet("foldedProjects", null)?.toSet() ?: emptySet())
+    private var projectsAt = 0L
+    fun toggleProject(id: String) {
+        val next = if (id in foldedProjects.value) foldedProjects.value - id else foldedProjects.value + id
+        foldedProjects.value = next
+        prefs.edit().putStringSet("foldedProjects", next).apply()
+    }
     private val _segment = MutableStateFlow(Segment.ACTIVE)
     val segment: StateFlow<Segment> = _segment
 
@@ -185,12 +195,12 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun setAutoNext(on: Boolean) { autoNext.value = on; prefs.edit().putBoolean("autoNext", on).apply() }
 
-    /** A join code is being used (the node joins the Taskdesk network); its error when it failed. */
+    /** An invite link is being used (the node joins the Taskdesk network); its error when it failed. */
     val joining = MutableStateFlow(false)
     val joinError = MutableStateFlow<String?>(null)
 
-    /** A pairing link or a Taskdesk network join code (the camera app, or pasted): true when it was one. A new server
-     *  is added to the saved ones and becomes the current one; the others stay. `done`: a join code's result once it
+    /** A pairing link or a Taskdesk network invite link (the camera app, or pasted): true when it was one. A new server
+     *  is added to the saved ones and becomes the current one; the others stay. `done`: an invite link's result once it
      *  is known (true: paired), for the server setup's Connect (setup/). */
     fun pair(link: String, done: ((Boolean) -> Unit)? = null): Boolean {
         Pairing.parseJoin(link)?.let { join(it, done); return true }
@@ -201,7 +211,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * A join code: a fresh node joins the server's network with the one-time key (its old keys for that server go
+     * An invite link: a fresh node joins the server's network with the one-time key (its old keys for that server go
      * first), and only when it is up and the phone listener answers does the pairing count. A computer's code
      * (`Join.needsToken`, docs/phone-setup.md) joins the web UI (port 80) first, asks there for this phone's own token
      * (`POST /api/mobile/token`) and then talks to the phone listener the answer names. The node keeps its keys for
@@ -228,8 +238,8 @@ class Store(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 failedKey = j.key
                 MeshNode.forget(link)
-                joinError.value = tr("Cannot join: {error}", "error" to (e.message ?: tr("Could not join")).trimEnd().let { if (it.endsWith('.')) it else "$it." }) +
-                    " " + tr("Join codes work once and for 30 minutes.")
+                joinError.value = tr("Cannot connect: {error}", "error" to (e.message ?: tr("Could not connect")).trimEnd().let { if (it.endsWith('.')) it else "$it." }) +
+                    " " + tr("Invite links work once and for 30 minutes.")
                 done?.invoke(false)
             } finally {
                 joining.value = false
@@ -389,6 +399,14 @@ class Store(app: Application) : AndroidViewModel(app) {
         } else addingServer.value = false
     }
 
+    /** Opens a chat a project page loaded (archived chats are not in the list): it joins the list first, and an
+     *  archived one stays across list loads like a page of the archive. */
+    fun openLoaded(t: TaskItem) {
+        tasks.value = TaskListMerge.some(tasks.value, listOf(t))
+        if (t.status == "archived") archiveStarted = true
+        open(t.id)
+    }
+
     fun open(id: String?) {
         openTask.value = id
         chatLoadGen++
@@ -512,6 +530,11 @@ class Store(app: Application) : AndroidViewModel(app) {
             if (!issuesChecked || tab.value == Tab.ISSUES) readIssues(api)
             // The Bots section: read every 20 s while the task list is in front.
             val now = System.currentTimeMillis()
+            // Projects change on the computer: read once a minute (and with pull to refresh); 404 = an older server.
+            if (now - projectsAt > 60_000) {
+                projectsAt = now
+                runCatching { val info = api.projects(); if (pairing.value == p) projects.value = info }
+            }
             if (tab.value == Tab.TASKS && openTask.value == null && now - botsAt > 20_000) {
                 botsAt = now
                 runCatching { bots.value = api.bots() }
@@ -1196,6 +1219,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         error.value = null; readError = null
         me.value = null; people.value = emptyMap(); brokenLogins.value = 0
         events.value = emptyList(); todos.value = TodosPage(); bots.value = emptyList()
+        projects.value = null; projectsAt = 0
         chatLoadGen++; chatLoaded.value = false; chatLoadError.value = null; chatLoggedError = null
         starting.clear(); startedAt.clear(); keptNewTask = null
         listEtag = null
@@ -1216,10 +1240,11 @@ class Store(app: Application) : AndroidViewModel(app) {
      * text and files back to New task and says "Not started". A voice task goes through the voice outbox
      * (`newVoiceTask`). `provider`/`model`: the picked model ("auto": Automatic; null: the default).
      */
-    fun newTask(prompt: String, cwd: String, place: String?, provider: String? = null, model: String? = null, files: List<Uri> = emptyList(), voice: ByteArray? = null, incognito: Boolean = false, traits: Map<String, kotlinx.serialization.json.JsonPrimitive>? = null, done: () -> Unit) {
+    fun newTask(prompt: String, cwd: String, place: String?, provider: String? = null, model: String? = null, files: List<Uri> = emptyList(), voice: ByteArray? = null, incognito: Boolean = false, traits: Map<String, kotlinx.serialization.json.JsonPrimitive>? = null, projectId: String? = null, done: () -> Unit) {
         val p = pairing.value ?: return
         if ((prompt.isBlank() && voice == null && files.isEmpty()) || (cwd.isBlank() && !incognito)) return
-        if (voice != null) { newVoiceTask(prompt, cwd, place, provider, model, files, voice, done); return }
+        val project = projectId?.takeIf { !incognito }
+        if (voice != null) { newVoiceTask(prompt, cwd, place, provider, model, files, voice, project, done); return }
         val text = prompt.trim()
         // The same text as a task that did not start keeps its id (and so its Idempotency-Key): if that one did start
         // and only its answer was lost, the server answers with it instead of starting a second task (#984).
@@ -1229,6 +1254,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         startedAt[id] = System.currentTimeMillis()
         starting[id] = TaskItem(id = id, title = NewTaskRules.title(text), cwd = if (cwd == "auto" || incognito) "~" else cwd, status = "working", busy = true, updatedAt = now, incognito = incognito.takeIf { it })
         tasks.value = withStarting(tasks.value)
+        inProject(id, project)
         shared.value = null
         done()
         open(id)
@@ -1237,7 +1263,7 @@ class Store(app: Application) : AndroidViewModel(app) {
             try {
                 val api = Api(p)
                 val paths = files.map { upload(api, it) }
-                api.newTask(Attachments.compose(text, paths), cwd, place, provider = provider, model = model, id = id, incognito = incognito, traits = traits)
+                api.newTask(Attachments.compose(text, paths), cwd, place, provider = provider, model = model, id = id, incognito = incognito, traits = traits, projectId = project)
                 starting.remove(id)
                 refreshNow()
             } catch (e: Exception) {
@@ -1270,6 +1296,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         if (refreshing.value) return
         refreshing.value = true
         botsAt = 0
+        projectsAt = 0
         viewModelScope.launch { try { refreshNow() } finally { refreshing.value = false } }
     }
 
@@ -1331,7 +1358,14 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     /** New task with a voice message: the app picks the task id, the outbox uploads and starts it; a failure keeps the
      *  recording in New task (Send or Delete there). */
-    private fun newVoiceTask(prompt: String, cwd: String, place: String?, provider: String?, model: String?, files: List<Uri>, voice: ByteArray, done: () -> Unit) {
+    /** A task just started in a project shows under it at once; the next read of the projects confirms it. */
+    private fun inProject(id: String, projectId: String?) {
+        if (projectId == null) return
+        projects.value?.let { projects.value = it.copy(taskProjects = it.taskProjects + (id to projectId)) }
+        projectsAt = 0
+    }
+
+    private fun newVoiceTask(prompt: String, cwd: String, place: String?, provider: String?, model: String?, files: List<Uri>, voice: ByteArray, projectId: String?, done: () -> Unit) {
         val p = pairing.value ?: return
         val id = "%08x".format(kotlin.random.Random.nextInt())
         startedAt[id] = System.currentTimeMillis()
@@ -1340,9 +1374,9 @@ class Store(app: Application) : AndroidViewModel(app) {
             val paths = try { val api = Api(p); files.map { upload(api, it) } } catch (e: Exception) {
                 error.value = e.message; sending.value = false; return@launch
             }
-            VoiceOutbox.send(ctx, id, voice, Attachments.compose(prompt, paths), null, VoiceOutbox.NewTask(cwd, place, provider, model)) { err ->
+            VoiceOutbox.send(ctx, id, voice, Attachments.compose(prompt, paths), null, VoiceOutbox.NewTask(cwd, place, provider, model, projectId)) { err ->
                 sending.value = false
-                if (err == null) { shared.value = null; done(); openNew(id) }
+                if (err == null) { inProject(id, projectId); shared.value = null; done(); openNew(id) }
                 else error.value = tr("The task did not start: {error} Your recording is kept in New task.", "error" to err)
             }
         }
