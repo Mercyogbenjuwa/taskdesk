@@ -214,3 +214,12 @@ test('a command sent as a reply to a message still works', async () => {
   assert.equal(sent.length, 1);
   assert.match(sent[0].parts.join('\n'), /\/new/);
 });
+
+test('a long quoted message is cut before an emoji, never through it', async () => {
+  const { readChat } = await import('./chatlog.ts');
+  await ch.inbound(null, 'email', { text: '/help', quoted: `${'x'.repeat(298)}😀${'y'.repeat(10)}` });
+  await settle();
+  const logged = readChat(null).findLast((e) => e.from === 'person')!.text;
+  assert.ok(logged.startsWith(`(Replying to: "${'x'.repeat(298)}…")`));
+  assert.ok(!/\p{Cs}/u.test(logged));
+});
