@@ -4,6 +4,8 @@
 // report_done are not kept: they are events of their own. In memory only, the last few per task: the orchestrator
 // judges right after the turn. Pure, tested in toolcalls.test.ts.
 
+import { clip } from './channels.ts';
+
 export type ToolCall = { at: number; name: string; args: string; failed: boolean };
 
 /** Their own chat events already show these. */
@@ -21,7 +23,7 @@ export function argsLine(args: unknown): string {
   } catch {
     s = '';
   }
-  return s.length > ARGS_MAX ? `${s.slice(0, ARGS_MAX - 1)}…` : s;
+  return s.length > ARGS_MAX ? `${clip(s, ARGS_MAX - 1)}…` : s;
 }
 
 export function noteToolCall(taskId: string, name: string, args: unknown, failed: boolean, at = Date.now()) {

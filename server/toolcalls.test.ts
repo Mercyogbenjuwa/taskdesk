@@ -24,6 +24,9 @@ test('argsLine: one short line', () => {
   assert.equal(long.length, 160);
   assert.ok(long.endsWith('…'));
   assert.equal(argsLine(undefined), '{}');
+  // Cut before an emoji, never through it: half of one is a lone surrogate the model API refuses.
+  const emoji = argsLine({ title: `${'x'.repeat(148)}😀😀` });
+  assert.equal(emoji, `{"title":"${'x'.repeat(148)}…`);
 });
 
 test('ask_user and report_done are not kept (their own events show them); the list is capped', () => {
